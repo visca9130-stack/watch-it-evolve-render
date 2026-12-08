@@ -26,7 +26,7 @@ jobs:
           }
           if [ -n "${RUN:-}" ]; then burn_run "$RUN"; exit 0; fi
           cut=$(date -u -d '24 hours ago' +%s)
-          gh api "repos/$R/actions/workflows/render.yml/runs?per_page=100" -q '.workflow_runs[] | select(.status=="completed") | "\(.id) \(.created_at)"' |
+          gh api "repos/$R/actions/runs?per_page=100" -q '.workflow_runs[] | select(.status=="completed" and .name!="Burn") | "\(.id) \(.created_at)"' |
           while read -r id c; do
             [ "$(date -u -d "$c" +%s)" -lt "$cut" ] && burn_run "$id"
           done
