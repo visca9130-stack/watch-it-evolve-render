@@ -1,0 +1,166 @@
+name: Render
+run-name: Render (sealed)
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: Sealed ticket
+        required: true
+permissions:
+  contents: read
+  actions: write
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.p.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Split frames
+        id: p
+        run: |
+          t="$RUNNER_TEMP/t/ticket.json"
+          python3 - "$(jq -r '.machines // 19' "$t")" "$(jq -r .frames "$t")" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          n, f = int(sys.argv[1]), int(sys.argv[2]); n = max(1, min(n, 19, f))
+          b = [round(i * f / n) for i in range(n + 1)]
+          print("parts=" + json.dumps([{"i": i, "a": b[i], "z": b[i + 1] - 1} for i in range(n)]))
+          PY
+
+  picture:
+    needs: plan
+    runs-on: ubuntu-latest
+    name: picture ${{ matrix.part.i }}
+    strategy:
+      fail-fast: true
+      max-parallel: 19
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Get project
+        env:
+          CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
+        run: bash tools/fetch-project.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: p
+        run: npm install --no-audit --no-fund --loglevel=error > /dev/null && npx remotion browser ensure > /dev/null
+      - name: Render piece
+        working-directory: p
+        run: bash ../tools/render-piece.sh "$RUNNER_TEMP/piece.mp4" --muted --frames=${{ matrix.part.a }}-${{ matrix.part.z }}
+      - name: Lock piece
+        env:
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "$RUNNER_TEMP/piece.mp4" -out piece.bin && rm -f "$RUNNER_TEMP/piece.mp4"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part.i }}
+          path: piece.bin
+          retention-days: 1
+          compression-level: 0
+
+  sound:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Get project
+        env:
+          CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
+        run: bash tools/fetch-project.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: p
+        run: npm install --no-audit --no-fund --loglevel=error > /dev/null && npx remotion browser ensure > /dev/null
+      - name: Render sound
+        working-directory: p
+        run: bash ../tools/render-piece.sh "$RUNNER_TEMP/sound.wav" --codec=wav
+      - name: Lock sound
+        env:
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "$RUNNER_TEMP/sound.wav" -out piece.bin && rm -f "$RUNNER_TEMP/sound.wav"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sound
+          path: piece.bin
+          retention-days: 1
+          compression-level: 0
+
+  join:
+    needs: [picture, sound]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+      - uses: actions/download-artifact@v4
+        with:
+          name: sound
+          path: sound
+      - name: Unlock and join
+        env:
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: |
+          set -euo pipefail
+          command -v ffmpeg > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null; }
+          w="$RUNNER_TEMP/w"; mkdir -p "$w"; : > "$w/list.txt"
+          n=$(ls -d parts/part-* | wc -l)
+          for i in $(seq 0 $((n-1))); do
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "parts/part-$i/piece.bin" -out "$w/p$i.mp4"
+            echo "file 'p$i.mp4'" >> "$w/list.txt"
+          done
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in sound/piece.bin -out "$w/sound.wav"
+          cd "$w"
+          ffmpeg -v error -f concat -safe 0 -i list.txt -i sound.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart final.mp4
+          echo "pieces: $n"
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height,r_frame_rate,nb_frames -show_entries format=duration -of compact final.mp4
+      - name: Lock final video
+        run: |
+          set -euo pipefail
+          L="$GITHUB_WORKSPACE/locked"; mkdir -p "$L"; cd "$RUNNER_TEMP/w"
+          openssl rand -hex 32 | tr -d '\n' > k
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:k -in final.mp4 -out "$L/video.bin"
+          openssl pkeyutl -encrypt -pubin -inkey "$GITHUB_WORKSPACE/video_public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -in k -out "$L/key.bin"
+          sha256sum final.mp4 | cut -d' ' -f1 > "$L/sha256.txt"
+          shred -u k final.mp4 p*.mp4 sound.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: locked-${{ github.run_id }}
+          path: locked
+          retention-days: 1
+          compression-level: 0
+
+  burn-pieces:
+    needs: join
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete every piece
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate \
+            -q '.artifacts[] | select(.name | test("^(part-[0-9]+|sound)$")) | .id' \
+            | xargs -r -I{} gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/{}"

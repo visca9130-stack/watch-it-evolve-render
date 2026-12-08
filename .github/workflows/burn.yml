@@ -1,0 +1,33 @@
+name: Burn
+run-name: Burn
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Render run to burn now (its artifacts, then the run and its logs). Blank = burn everything older than 24 hours.
+        required: false
+  schedule:
+    - cron: "17 * * * *"
+permissions:
+  actions: write
+jobs:
+  burn:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run_id }}
+          R: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          burn_run() {
+            gh api "repos/$R/actions/runs/$1/artifacts" --paginate -q '.artifacts[].id' | xargs -r -I{} gh api -X DELETE "repos/$R/actions/artifacts/{}"
+            gh api -X DELETE "repos/$R/actions/runs/$1" && echo "burned run $1"
+          }
+          if [ -n "${RUN:-}" ]; then burn_run "$RUN"; exit 0; fi
+          cut=$(date -u -d '24 hours ago' +%s)
+          gh api "repos/$R/actions/workflows/render.yml/runs?per_page=100" -q '.workflow_runs[] | select(.status=="completed") | "\(.id) \(.created_at)"' |
+          while read -r id c; do
+            [ "$(date -u -d "$c" +%s)" -lt "$cut" ] && burn_run "$id"
+          done
+          exit 0
