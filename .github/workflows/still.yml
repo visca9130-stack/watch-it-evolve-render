@@ -1,0 +1,50 @@
+name: Still
+run-name: Still (sealed)
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: Sealed ticket (composition is a 1-frame picture)
+        required: true
+permissions:
+  contents: read
+jobs:
+  still:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Get project
+        env:
+          CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
+        run: bash tools/fetch-project.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: p
+        run: npm install --no-audit --no-fund --loglevel=error > /dev/null && npx remotion browser ensure > /dev/null
+      - name: Render picture
+        working-directory: p
+        run: |
+          c=$(jq -r .composition "$RUNNER_TEMP/t/ticket.json")
+          npx remotion still src/index.ts "$c" "$RUNNER_TEMP/still.png" --image-format=png --log=error > /dev/null
+      - name: Lock picture
+        run: |
+          set -euo pipefail
+          L="$GITHUB_WORKSPACE/locked"; mkdir -p "$L"; cd "$RUNNER_TEMP"
+          openssl rand -hex 32 | tr -d '\n' > k
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass file:k -in still.png -out "$L/video.bin"
+          openssl pkeyutl -encrypt -pubin -inkey "$GITHUB_WORKSPACE/video_public.pem" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -in k -out "$L/key.bin"
+          sha256sum still.png | cut -d' ' -f1 > "$L/sha256.txt"
+          shred -u k still.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: locked-${{ github.run_id }}
+          path: locked
+          retention-days: 1
+          compression-level: 0
