@@ -64,7 +64,12 @@ jobs:
       - name: Lock piece
         env:
           CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
-        run: openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "$RUNNER_TEMP/piece.mp4" -out piece.bin && rm -f "$RUNNER_TEMP/piece.mp4"
+        run: |
+          set -euo pipefail
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "$RUNNER_TEMP/piece.mp4" -out piece.bin
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in piece.bin | cmp - "$RUNNER_TEMP/piece.mp4"
+          echo "piece bytes $(stat -c %s piece.bin) sha $(sha256sum piece.bin | cut -c1-16)"
+          rm -f "$RUNNER_TEMP/piece.mp4"
       - uses: actions/upload-artifact@v4
         with:
           name: part-${{ matrix.part.i }}
@@ -127,7 +132,9 @@ jobs:
           command -v ffmpeg > /dev/null || { sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg > /dev/null; }
           w="$RUNNER_TEMP/w"; mkdir -p "$w"; : > "$w/list.txt"
           n=$(ls -d parts/part-* | wc -l)
+          df -h "$RUNNER_TEMP" | tail -1
           for i in $(seq 0 $((n-1))); do
+            echo "piece $i bytes $(stat -c %s "parts/part-$i/piece.bin") sha $(sha256sum "parts/part-$i/piece.bin" | cut -c1-16)"
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "parts/part-$i/piece.bin" -out "$w/p$i.mp4"
             echo "file 'p$i.mp4'" >> "$w/list.txt"
           done
@@ -154,7 +161,8 @@ jobs:
 
   burn-pieces:
     needs: join
-    if: always()
+    # Keep the locked pieces if the join fails, so the join can be re-run; the hourly sweep still removes them within 24 h.
+    if: success() || cancelled()
     runs-on: ubuntu-latest
     steps:
       - name: Delete every piece
