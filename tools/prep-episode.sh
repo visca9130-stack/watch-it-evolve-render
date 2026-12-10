@@ -22,7 +22,7 @@ cp episodes/$ep/narration/* "$narr/"
 ( cd "$narr"
   for p1 in *.part1; do [ -e "$p1" ] || continue; b="${p1%.part1}"; ls "$b".part* | sort -V | xargs cat > "$b"; rm -f "$b".part*; done
   sha256sum -c --quiet SHA256SUMS )
-for m in episodes/$ep/music/*.mp3 public/ep01/audio/*.mp3; do [ -f "$m" ] && [ ! -f "$raw/$(basename "$m")" ] && cp "$m" "$raw/"; done
+for m in episodes/$ep/music/*.mp3 public/ep01/audio/*.mp3; do [ -f "$m" ] && [ ! -f "$raw/$(basename "$m")" ] && cp "$m" "$raw/"; done; true
 python3 tools/prep_media.py "$raw" "$narr" "public/$pub" "episodes/$ep/cuts.json" > "$out/prep.log" 2>&1 || { echo "prep_media failed"; tail -c 3000 "$out/prep.log" > "$out/error.txt"; exit 0; }
 python3 tools/build_timeline.py "episodes/$ep/edl.json" "public/$pub" "src/doc/$pub-timeline.json" >> "$out/prep.log" 2>&1 || { echo "timeline failed"; exit 0; }
 cp "public/$pub/media.json" "src/doc/$pub-timeline.json" "$out/"
