@@ -26,6 +26,8 @@ for m in episodes/$ep/music/*.mp3 public/ep01/audio/*.mp3; do [ -f "$m" ] && [ !
 python3 tools/prep_media.py "$raw" "$narr" "public/$pub" "episodes/$ep/cuts.json" > "$out/prep.log" 2>&1 || { echo "prep_media failed"; tail -c 3000 "$out/prep.log" > "$out/error.txt"; exit 0; }
 python3 tools/build_timeline.py "episodes/$ep/edl.json" "public/$pub" "src/doc/$pub-timeline.json" >> "$out/prep.log" 2>&1 || { echo "timeline failed"; exit 0; }
 cp "public/$pub/media.json" "src/doc/$pub-timeline.json" "$out/"
+mkdir -p "$RUNNER_TEMP/cuts"; for c in public/$pub/vid/c_*.mp4; do [ -f "$c" ] && ln -s "$PWD/$c" "$RUNNER_TEMP/cuts/"; done; true
+python3 "$GITHUB_WORKSPACE/tools/review_sheets.py" "$RUNNER_TEMP/cuts" "$out/cutproof" 3 > /dev/null
 tar -cf "$RUNNER_TEMP/prep.tar" "public/$pub" "src/doc/$pub-timeline.json"
 mkdir -p "$GITHUB_WORKSPACE/prep"
 openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:CHUNK_KEY -in "$RUNNER_TEMP/prep.tar" -out "$GITHUB_WORKSPACE/prep/prep.bin"
