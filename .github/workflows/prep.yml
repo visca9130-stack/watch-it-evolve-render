@@ -1,0 +1,47 @@
+name: Prep
+run-name: Prep (sealed)
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: Sealed ticket
+        required: true
+permissions:
+  contents: read
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Get project
+        env:
+          CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
+        run: bash tools/fetch-project.sh
+      - name: Tools
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg librsvg2-bin fonts-dejavu-core > /dev/null && pip install -q pillow
+      - name: Prepare
+        working-directory: p
+        env:
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: bash ../tools/prep-episode.sh
+      - name: Lock report for owner
+        run: bash tools/lock-for-owner.sh "$RUNNER_TEMP/out" locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report
+          path: locked
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prep
+          path: prep
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
