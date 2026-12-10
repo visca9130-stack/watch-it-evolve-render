@@ -7,10 +7,15 @@ python3 - "episodes/$ep/assets.json" "$task" > "$RUNNER_TEMP/list.tsv" <<'PY'
 import json,sys
 for x in json.load(open(sys.argv[1])):
     if sys.argv[2]=='review' and x.get('kind')!='video': continue
-    print(x['name']+'\t'+x['download'])
+    print(x['name']+'\t'+(('yt:'+x['yt']) if x.get('yt') else x['download']))
 PY
 ok=0; bad=0
 while IFS=$'\t' read -r n u; do
+  if [[ "$u" == yt:* ]]; then
+    if [ "$task" = review ]; then fmt='bv*[height<=480][ext=mp4]/bv*[height<=480]'; else fmt='bv*[height<=1080][ext=mp4]/bv*[height<=1080]'; fi
+    if yt-dlp -q --no-warnings --no-progress --no-playlist -f "$fmt" --remux-video mp4 -o "$raw/$n" -- "${u#yt:}" >/dev/null 2>"$RUNNER_TEMP/yt.err"; then ok=$((ok+1)); else bad=$((bad+1)); echo "$n $(head -c 300 "$RUNNER_TEMP/yt.err" | tr '\n' ' ')" >> "$out/failed.txt"; fi
+    continue
+  fi
   if curl -sSfL --retry 4 --retry-delay 10 --connect-timeout 20 --max-time 1800 -A "WhenTheEarthStruckBot/1.0 (https://www.youtube.com/@whentheearthstruck) curl" -o "$raw/$n" "$u" 2>/dev/null; then ok=$((ok+1)); else bad=$((bad+1)); echo "$n" >> "$out/failed.txt"; fi
 done < "$RUNNER_TEMP/list.tsv"
 echo "downloaded $ok, failed $bad"
