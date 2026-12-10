@@ -52,6 +52,11 @@ jobs:
         env:
           CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
         run: bash tools/fetch-project.sh
+      - name: Add prepared media
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: bash tools/add-prep.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -91,6 +96,11 @@ jobs:
         env:
           CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
         run: bash tools/fetch-project.sh
+      - name: Add prepared media
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHUNK_KEY: ${{ secrets.CHUNK_KEY }}
+        run: bash tools/add-prep.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 22
