@@ -24,7 +24,7 @@ jobs:
           CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
         run: bash tools/fetch-project.sh
       - name: Tools
-        run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg librsvg2-bin fonts-dejavu-core tesseract-ocr > /dev/null && pip install -q pillow
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y ffmpeg librsvg2-bin fonts-dejavu-core tesseract-ocr > /dev/null && pip install -q pillow yt-dlp
       - name: Prepare
         working-directory: p
         env:
