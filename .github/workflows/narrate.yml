@@ -1,0 +1,40 @@
+name: Narrate
+run-name: Narrate (sealed)
+on:
+  workflow_dispatch:
+    inputs:
+      ticket:
+        description: Sealed ticket
+        required: true
+permissions:
+  contents: read
+jobs:
+  narrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unseal ticket
+        env:
+          ENGINE_PRIVATE_KEY: ${{ secrets.ENGINE_PRIVATE_KEY }}
+          TICKET: ${{ inputs.ticket }}
+        run: bash tools/unseal.sh
+      - name: Get project
+        env:
+          CONTENT_SSH_KEY: ${{ secrets.CONTENT_SSH_KEY }}
+        run: bash tools/fetch-project.sh
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Tools
+        run: sudo apt-get -qq update && sudo apt-get -qq install -y espeak-ng ffmpeg > /dev/null && pip install -q "kokoro>=0.9.4" soundfile > /dev/null 2>&1
+      - name: Speak
+        working-directory: p
+        run: bash ../tools/narrate-episode.sh
+      - name: Lock for owner
+        run: bash tools/lock-for-owner.sh "$RUNNER_TEMP/narr" locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: narration
+          path: locked
+          retention-days: 1
+          compression-level: 0
